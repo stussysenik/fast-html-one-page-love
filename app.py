@@ -1079,8 +1079,349 @@ a:hover { color: var(--accent-hover); }
 """
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# APP SETUP
+# IMPORT VALORIC KERNEL
 # ═══════════════════════════════════════════════════════════════════════════════
+
+import sys as _sys
+import importlib.util as _spec
+
+# Load valoric from its installed path
+_valoric_path = '/data/fasthtml-valoric'
+if _valoric_path not in _sys.path:
+    _sys.path.insert(0, _valoric_path)
+
+from valoric.kernel.rng import mulberry32
+from valoric.kernel.shuffle import shuffle, validate
+from valoric.kernel.compile import compile as valoric_compile
+from valoric.nlp.extract import extract_brief, brief_to_shuffle_kwargs
+
+
+def generate_site(brief_text: str) -> dict:
+    """Generate a site from a brief using the valoric kernel.
+    Returns {html, css, seed, mood, archetypes}."""
+    b = extract_brief(brief_text)
+    bp = shuffle(mulberry32(b.seed), **brief_to_shuffle_kwargs(b))
+    out = valoric_compile(bp)
+    return {
+        'html': out['html'],
+        'css': out['css'],
+        'accent': out['accent'],
+        'mood': out['mood'],
+        'seed': bp.seed,
+        'archetypes': [s.archetype for s in bp.sections],
+        'n_sections': len(bp.sections),
+        'brief_data': b,
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# DOCUMENT RENDERER — converts kernel output to readable document format
+# ═══════════════════════════════════════════════════════════════════════════════
+
+DOCUMENT_CSS = """
+/* ── Document Layout ─────────────────────────────────────────────────────── */
+
+.doc {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  min-height: 100vh;
+}
+
+/* ── Table of Contents (left) ────────────────────────────────────────────── */
+
+.doc__toc {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 3rem 1.5rem 2rem 2rem;
+  border-right: 1px solid var(--doc-border);
+  background: var(--doc-surface);
+}
+
+.doc__toc-title {
+  font-family: var(--doc-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--doc-fg-dim);
+  margin-bottom: 1.5rem;
+}
+
+.doc__toc ul {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.doc__toc a {
+  display: block;
+  padding: 0.375rem 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--doc-fg-muted);
+  border-radius: 4px;
+  text-decoration: none;
+  transition: all 0.15s;
+  border-left: 2px solid transparent;
+  margin-left: -2px;
+}
+
+.doc__toc a:hover {
+  color: var(--doc-fg);
+  background: var(--doc-bg);
+}
+
+.doc__toc a.active {
+  color: var(--doc-accent);
+  border-left-color: var(--doc-accent);
+  background: var(--doc-bg);
+}
+
+.doc__toc-num {
+  font-family: var(--doc-mono);
+  font-size: 0.6875rem;
+  color: var(--doc-fg-dim);
+  margin-right: 0.5rem;
+}
+
+/* ── Content (right) ─────────────────────────────────────────────────────── */
+
+.doc__content {
+  padding: 3rem 4rem 4rem;
+  max-width: 680px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* Title block */
+.doc__title {
+  margin-bottom: 3rem;
+  padding-bottom: 2rem;
+  border-bottom: 1px solid var(--doc-border);
+}
+
+.doc__title h1 {
+  font-family: var(--doc-display);
+  font-size: clamp(2rem, 4vw, 2.75rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--doc-fg);
+  margin-bottom: 0.75rem;
+}
+
+.doc__title p {
+  font-size: 1.0625rem;
+  color: var(--doc-fg-muted);
+  max-width: 48ch;
+}
+
+.doc__meta {
+  display: flex;
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+  font-family: var(--doc-mono);
+  font-size: 0.6875rem;
+  color: var(--doc-fg-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* Section */
+.doc__section {
+  margin-bottom: 3rem;
+  padding-top: 1rem;
+}
+
+.doc__section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.doc__section-num {
+  font-family: var(--doc-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--doc-accent);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.doc__section-head h2 {
+  font-family: var(--doc-display);
+  font-size: 1.375rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--doc-fg);
+}
+
+.doc__section-body {
+  font-size: 1rem;
+  line-height: 1.7;
+  color: var(--doc-fg-muted);
+}
+
+.doc__section-body p {
+  margin-bottom: 1rem;
+  color: var(--doc-fg-muted);
+}
+
+.doc__section-body p:last-child {
+  margin-bottom: 0;
+}
+
+/* ── Responsive ─────────────────────────────────────────────────────────── */
+
+@media (max-width: 800px) {
+  .doc { grid-template-columns: 1fr; }
+  .doc__toc {
+    position: relative;
+    height: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--doc-border);
+    padding: 1.5rem;
+  }
+  .doc__toc ul { flex-direction: row; flex-wrap: wrap; gap: 0.5rem; }
+  .doc__content { padding: 2rem 1.5rem; }
+}
+"""
+
+
+def render_document_site(gen: dict) -> str:
+    """Convert valoric kernel output into a readable document-style site.
+    
+    Information architecture on the left (TOC), content on the right.
+    Meant to be read, not scrolled.
+    """
+    import re
+    html = gen['html']
+    
+    # Extract sections from valoric output
+    sections = re.findall(r'<section[^>]*>(.*?)</section>', html, re.DOTALL)
+    
+    # Build TOC items from section archetypes
+    archetype_labels = {
+        'hero': 'Introduction', 'masthead': 'Overview', 'stack': 'Details',
+        'split': 'Comparison', 'strip': 'Gallery', 'collage': 'Showcase',
+        'interlude': 'Break', 'ledger': 'Records', 'offset-stack': 'Notes',
+        'full-bleed': 'Feature',
+    }
+    
+    toc_items = []
+    content_parts = []
+    
+    for i, sec in enumerate(sections):
+        archetype = gen['archetypes'][i] if i < len(gen['archetypes']) else 'stack'
+        label = archetype_labels.get(archetype, f'Section {i+1}')
+        
+        # Extract text content from section
+        text_content = re.sub(r'<[^>]+>', ' ', sec)
+        text_content = re.sub(r'\s+', ' ', text_content).strip()
+        
+        # Extract headline if present
+        headline_match = re.search(r'<h[12][^>]*>(.*?)</h[12]>', sec, re.DOTALL)
+        headline = re.sub(r'<[^>]+>', '', headline_match.group(1)).strip() if headline_match else label
+        
+        # For the first section, use as title block
+        if i == 0:
+            toc_items.append((i, label, f'sec-{i}'))
+            # Build title section
+            paragraphs = re.findall(r'<p[^>]*>(.*?)</p>', sec, re.DOTALL)
+            para_texts = [re.sub(r'<[^>]+>', '', p).strip() for p in paragraphs]
+            para_texts = [p for p in para_texts if p]
+            
+            content_parts.append(f'''<div class="doc__title">
+  <h1>{headline}</h1>
+  <p>{para_texts[0] if para_texts else ''}</p>
+  <div class="doc__meta">
+    <span>{gen['mood']}</span>
+    <span>{gen['n_sections']} parts</span>
+    <span>seed {gen['seed']}</span>
+  </div>
+</div>''')
+        else:
+            toc_items.append((i, label, f'sec-{i}'))
+            
+            # Build readable section
+            section_paragraphs = re.findall(r'<p[^>]*>(.*?)</p>', sec, re.DOTALL)
+            para_html = '\n'.join(
+                f'    <p>{re.sub(r"<[^>]+>", "", p).strip()}</p>'
+                for p in section_paragraphs
+                if re.sub(r'<[^>]+>', '', p).strip()
+            )
+            
+            content_parts.append(f'''<section class="doc__section" id="sec-{i}">
+  <div class="doc__section-head">
+    <span class="doc__section-num">{i:02d}</span>
+    <h2>{headline}</h2>
+  </div>
+  <div class="doc__section-body">
+{para_html}
+  </div>
+</section>''')
+    
+    # Build TOC
+    toc_html = '\n'.join(
+        f'    <li><a href="#{anchor}"><span class="doc__toc-num">{i:02d}</span>{label}</a></li>'
+        for i, label, anchor in toc_items
+    )
+    
+    return f'''<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>document · seed {gen['seed']}</title>
+<style>
+:root {{
+  --doc-bg: #fafafa;
+  --doc-surface: #f4f4f5;
+  --doc-border: #e4e4e7;
+  --doc-fg: #18181b;
+  --doc-fg-muted: #52525b;
+  --doc-fg-dim: #a1a1aa;
+  --doc-accent: #6366f1;
+  --doc-display: Georgia, 'Times New Roman', serif;
+  --doc-body: 'Inter', system-ui, sans-serif;
+  --doc-mono: 'JetBrains Mono', monospace;
+}}
+{DOCUMENT_CSS}
+</style>
+</head><body>
+<div class="doc">
+  <nav class="doc__toc">
+    <div class="doc__toc-title">Contents</div>
+    <ul>
+{toc_html}
+    </ul>
+  </nav>
+  <main class="doc__content">
+{chr(10).join(content_parts)}
+  </main>
+</div>
+<script>
+// Active section highlight
+const observer = new IntersectionObserver((entries) => {{
+  entries.forEach(e => {{
+    if (e.isIntersecting) {{
+      document.querySelectorAll('.doc__toc a').forEach(a => a.classList.remove('active'));
+      const link = document.querySelector(`.doc__toc a[href="#${{e.target.id}}"]`);
+      if (link) link.classList.add('active');
+    }}
+  }});
+}}, {{ rootMargin: '-20% 0px -60% 0px' }});
+document.querySelectorAll('.doc__section').forEach(s => observer.observe(s));
+// Smooth scroll
+document.querySelectorAll('.doc__toc a').forEach(a => {{
+  a.addEventListener('click', (e) => {{
+    e.preventDefault();
+    document.querySelector(a.getAttribute('href')).scrollIntoView({{ behavior: 'smooth' }});
+  }});
+}});
+</script>
+</body></html>'''
 
 app, rt = fast_app(
     pico=False,
@@ -1167,12 +1508,12 @@ SITES = [
 ]
 
 FEATURES = [
-    {"icon": "✦", "title": "Describe it", "desc": "Type a sentence about your site. Our engine reads intent, picks a structure, and designs every section."},
-    {"icon": "◈", "title": "Preview live", "desc": "See your site render in real-time. Swap moods, tweak spacing, change typography — all instant."},
-    {"icon": "▣", "title": "One-click publish", "desc": "Hit publish. Your site goes live on a free subdomain. Custom domain? That's a click away."},
-    {"icon": "◉", "title": "Edit anytime", "desc": "Change copy, swap images, adjust colors — without touching code. Version history included."},
-    {"icon": "⬡", "title": "Blazing fast", "desc": "Static HTML, globally cached. Your site loads in under 200ms from anywhere on earth."},
-    {"icon": "◇", "title": "Own it fully", "desc": "Export anytime. One HTML file, zero dependencies. Your site, your rules."},
+    {"icon": "✦", "title": "Describe it", "desc": "Type a sentence about your project. Our engine reads intent, picks an archetype, and structures every part."},
+    {"icon": "◈", "title": "Read, don't scroll", "desc": "Every output is a document — table of contents on the left, content on the right. Typeset for reading."},
+    {"icon": "▣", "title": "One-click publish", "desc": "Hit publish. Your document goes live on a free subdomain. Custom domain? That's a click away."},
+    {"icon": "◉", "title": "Deterministic", "desc": "Same brief, same layout, forever. No randomness bleed. Your document is reproducible and version-controlled."},
+    {"icon": "⬡", "title": "Three moods", "desc": "Gallery, editorial, or zine. Each mood brings its own typography, spacing, and visual rhythm."},
+    {"icon": "◇", "title": "Own it fully", "desc": "Export anytime. One HTML file, zero dependencies. Your document, your rules."},
 ]
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1233,7 +1574,7 @@ def footer():
 
 
 def demo_preview():
-    """Hero demo — a predetermined site preview."""
+    """Hero demo — a document-style site preview."""
     return Div(
         Div(
             Div(
@@ -1244,25 +1585,50 @@ def demo_preview():
                 cls="demo__chrome",
             ),
             Div(
-                # Mini site preview — Roastly coffee
+                # Document-style mini preview — TOC left, content right
                 Div(
+                    # TOC
                     Div(
-                        H1("Roastly", style="font-family:Georgia,serif;font-size:3rem;margin-bottom:0.5rem;color:#1a1a1a;"),
-                        P("Exceptional coffee, roasted to your door. Skip the cafe. Taste the difference.", style="font-size:1.125rem;color:#52525b;max-width:40ch;margin:0 auto 2rem;"),
+                        Div("Contents", style="font-family:var(--font-mono);font-size:0.6875rem;font-weight:600;text-transform:uppercase;letter-spacing:0.08em;color:#a1a1aa;margin-bottom:1rem;"),
                         Div(
-                            A("Start tasting →", href="#", cls="btn btn--primary btn--lg", style="background:#c2410c;"),
-                            style="text-align:center;",
+                            Div("00 Introduction", style="font-size:0.8125rem;color:#6366f1;padding:0.25rem 0;border-left:2px solid #6366f1;padding-left:0.75rem;margin-bottom:0.25rem;"),
+                            Div("01 Field notes", style="font-size:0.8125rem;color:#52525b;padding:0.25rem 0;padding-left:0.75rem;margin-bottom:0.25rem;"),
+                            Div("02 The process", style="font-size:0.8125rem;color:#52525b;padding:0.25rem 0;padding-left:0.75rem;margin-bottom:0.25rem;"),
+                            Div("03 Sourcing", style="font-size:0.8125rem;color:#52525b;padding:0.25rem 0;padding-left:0.75rem;margin-bottom:0.25rem;"),
+                            Div("04 Your rhythm", style="font-size:0.8125rem;color:#52525b;padding:0.25rem 0;padding-left:0.75rem;"),
+                            style="display:flex;flex-direction:column;gap:0.125rem;",
                         ),
-                        style="text-align:center;padding:4rem 2rem;background:#fdf8f3;",
+                        style="width:180px;padding:1.5rem 1rem;border-right:1px solid #e4e4e7;background:#f4f4f5;height:100%;position:sticky;top:0;",
                     ),
+                    # Content
                     Div(
                         Div(
-                            H3("How it works", style="text-align:center;font-family:Georgia,serif;font-size:1.5rem;margin-bottom:2rem;color:#1a1a1a;"),
-                            style="padding:3rem 2rem;background:white;",
+                            H1("Roastly", style="font-family:Georgia,serif;font-size:2rem;margin-bottom:0.5rem;color:#18181b;"),
+                            P("Exceptional coffee, roasted to your door. We source the world's best beans and deliver them fresh.", style="font-size:0.9375rem;color:#52525b;margin-bottom:1.5rem;"),
+                            Div(
+                                Span("editorial", style="font-family:var(--font-mono);font-size:0.6875rem;color:#a1a1aa;text-transform:uppercase;letter-spacing:0.05em;"),
+                                Span(" · ", style="color:#a1a1aa;"),
+                                Span("4 parts", style="font-family:var(--font-mono);font-size:0.6875rem;color:#a1a1aa;text-transform:uppercase;letter-spacing:0.05em;"),
+                                style="margin-bottom:2rem;",
+                            ),
+                            Div(
+                                Div("01", style="font-family:var(--font-mono);font-size:0.6875rem;color:#6366f1;font-weight:600;margin-bottom:0.25rem;"),
+                                H3("Field notes", style="font-family:Georgia,serif;font-size:1.125rem;color:#18181b;margin-bottom:0.5rem;"),
+                                P("Every batch is roasted within 48 hours of shipping. The useful version is the one you can change without asking.", style="font-size:0.875rem;color:#52525b;line-height:1.6;"),
+                                style="margin-bottom:1.5rem;padding-top:0.5rem;",
+                            ),
+                            Div(
+                                Div("02", style="font-family:var(--font-mono);font-size:0.6875rem;color:#6366f1;font-weight:600;margin-bottom:0.25rem;"),
+                                H3("The process", style="font-family:Georgia,serif;font-size:1.125rem;color:#18181b;margin-bottom:0.5rem;"),
+                                P("Direct trade with 14 farms across 6 countries. Precision is a direction, not a place you arrive at.", style="font-size:0.875rem;color:#52525b;line-height:1.6;"),
+                                style="padding-top:0.5rem;",
+                            ),
+                            style="padding:2rem;flex:1;",
                         ),
                     ),
-                    cls="demo__content",
+                    style="display:grid;grid-template-columns:180px 1fr;min-height:380px;background:white;",
                 ),
+                cls="demo__content",
             ),
             cls="demo__window",
         ),
@@ -1271,18 +1637,40 @@ def demo_preview():
 
 
 def showcase_card(site: dict):
-    """A single showcase card with predetermined preview."""
+    """A single showcase card with document-style preview."""
     theme = site["theme"]
+    is_serif = theme.get("font") == "serif"
+    display_font = "'Playfair Display',Georgia,serif" if is_serif else "'Inter',sans-serif"
     return Article(
         Div(
-            # Mini preview rendering
+            # Mini document-style preview: TOC left, content right
             Div(
+                # TOC sidebar
                 Div(
-                    H1(site["name"], style=f"font-family:{'Georgia,serif' if theme['font']=='serif' else 'Inter,sans-serif'};font-size:2.5rem;margin-bottom:0.5rem;color:{theme['fg']};"),
-                    P(site["type"], style="font-size:0.875rem;color:{theme['fg']}80;"),
-                    style=f"text-align:center;padding:3rem 1.5rem;background:{theme['bg']};",
+                    Div("Contents", style="font-family:var(--font-mono);font-size:0.625rem;font-weight:600;text-transform:uppercase;letter-spacing:0.08em;color:#a1a1aa;margin-bottom:0.625rem;"),
+                    *[Div(f"{i:02d} Section", style=f"font-size:0.6875rem;color:{'#6366f1' if i == 0 else '#71717a'};padding:0.125rem 0;border-left:2px solid {'#6366f1' if i == 0 else 'transparent'};padding-left:0.5rem;margin-bottom:0.125rem;") for i in range(4)],
+                    style=f"width:100px;padding:1rem 0.625rem;border-right:1px solid #e4e4e7;background:#f4f4f5;",
                 ),
-                style=f"background:{theme['bg']};height:100%;display:flex;align-items:center;justify-content:center;",
+                # Content
+                Div(
+                    Div(
+                        H1(site["name"], style=f"font-family:{display_font};font-size:1.5rem;margin-bottom:0.25rem;color:{theme['fg']};"),
+                        P(site["type"], style="font-size:0.6875rem;color:#71717a;margin-bottom:0.75rem;"),
+                        Div(
+                            Div("01", style="font-family:var(--font-mono);font-size:0.625rem;color:#6366f1;font-weight:600;margin-bottom:0.125rem;"),
+                            H3("First section", style=f"font-family:{display_font};font-size:0.8125rem;color:{theme['fg']};margin-bottom:0.25rem;"),
+                            P("Preview of the document structure.", style="font-size:0.6875rem;color:#71717a;line-height:1.5;"),
+                            style="margin-bottom:0.625rem;",
+                        ),
+                        Div(
+                            Div("02", style="font-family:var(--font-mono);font-size:0.625rem;color:#6366f1;font-weight:600;margin-bottom:0.125rem;"),
+                            H3("Second section", style=f"font-family:{display_font};font-size:0.8125rem;color:{theme['fg']};margin-bottom:0.25rem;"),
+                            P("Readable, structured, designed.", style="font-size:0.6875rem;color:#71717a;line-height:1.5;"),
+                        ),
+                        style=f"padding:1rem;flex:1;background:{theme['bg']};",
+                    ),
+                ),
+                style=f"display:grid;grid-template-columns:100px 1fr;aspect-ratio:16/10;background:{theme['bg']};",
             ),
             Span(site["status"], cls="showcase-card__tag"),
             cls="showcase-card__preview",
@@ -1297,17 +1685,29 @@ def showcase_card(site: dict):
 
 
 def site_card(site: dict):
-    """Dashboard site card."""
+    """Dashboard site card with document-style preview."""
     theme = site["theme"]
     status_class = "site-card__status--live" if site["status"] == "live" else "site-card__status--draft"
+    accent = theme.get("accent", "#6366f1")
+    bg = theme.get("bg", "#fafafa")
     return Article(
         Div(
+            # Mini document preview: TOC left, content right
             Div(
+                # TOC
                 Div(
-                    Span(site["name"][0], style=f"font-size:1.5rem;font-weight:700;color:{theme['accent']};"),
-                    style=f"width:60px;height:60px;border-radius:12px;background:{theme['bg']};display:grid;place-items:center;margin:0 auto;",
+                    *[Div(f"{i:02d}", style=f"font-family:var(--font-mono);font-size:0.625rem;color:{accent if i == 0 else '#a1a1aa'};padding:0.125rem 0;") for i in range(4)],
+                    style="width:40px;padding:0.625rem 0.5rem;border-right:1px solid #e4e4e7;background:#f4f4f5;display:flex;flex-direction:column;gap:0.375rem;",
                 ),
-                style=f"height:100%;display:flex;align-items:center;justify-content:center;background:{theme['surface'] if 'surface' in theme else '#18181b'};",
+                # Content
+                Div(
+                    Div(
+                        Span(site["name"][0], style=f"font-size:1.25rem;font-weight:700;color:{accent};"),
+                        style="width:36px;height:36px;border-radius:8px;background:#f4f4f5;display:grid;place-items:center;margin:0 auto;",
+                    ),
+                    style=f"flex:1;padding:0.75rem;display:flex;align-items:center;justify-content:center;background:{bg};",
+                ),
+                style="display:grid;grid-template-columns:40px 1fr;aspect-ratio:16/10;",
             ),
             cls="site-card__preview",
         ),
@@ -1342,7 +1742,7 @@ def get():
                         Span("Get a designed site.", cls="text-gradient-accent"),
                         cls="hero__title",
                     ),
-                    P("Describe your project in one sentence. Our engine generates a complete, self-contained website — hosted live on your own subdomain. No code. No config. No compromise.", cls="hero__subtitle"),
+                    P("Describe your project in one sentence. Our engine generates a complete document — structured, typeset, and hosted live on your own subdomain. Meant to be read, not scrolled.", cls="hero__subtitle"),
                     Div(
                         A("Start building →", href="/signup", cls="btn btn--primary btn--lg"),
                         A("View showcase", href="#showcase", cls="btn btn--secondary btn--lg"),
@@ -1398,7 +1798,7 @@ def get():
                 Div(
                     Div(
                         H2("Made with fast-html", cls="showcase__header"),
-                        P("Every site below was generated from a single sentence.", style="text-align:center;color:var(--fg-dim);margin-top:0.5rem;"),
+                        P("Every document below was generated from a single sentence. Structured to be read.", style="text-align:center;color:var(--fg-dim);margin-top:0.5rem;"),
                     ),
                     Div(
                         *[showcase_card(s) for s in SITES],
@@ -1676,6 +2076,9 @@ def get():
 @rt("/generate")
 def get():
     """Generator — brief input + live preview."""
+    # Generate a default site so the preview isn't empty on first load
+    default_gen = generate_site("a landing page for a coffee subscription called Roastly")
+    default_preview = render_document_site(default_gen)
     return (
         Title("Generate — FastHTML"),
         nav(),
@@ -1752,7 +2155,7 @@ def get():
                         cls="generator__preview-bar",
                     ),
                     Iframe(
-                        srcdoc=PREVIEW_HTML,
+                        srcdoc=default_preview,
                         cls="generator__preview-frame",
                         id="preview-frame",
                     ),
@@ -1767,15 +2170,17 @@ def get():
 
 @rt("/generate")
 def post(brief: str, category: str = ""):
-    """Generate — returns the preview HTML (mock: predetermined design)."""
-    return PREVIEW_HTML
+    """Generate a site from the brief using the valoric kernel."""
+    gen = generate_site(brief)
+    return render_document_site(gen)
 
 
 @rt("/site/{site_id}")
 def get(site_id: str):
     """Published site view — the 'your site is live' moment."""
     site = next((s for s in SITES if s["id"] == site_id), SITES[0])
-    theme = site["theme"]
+    gen = generate_site(site["brief"])
+    doc_html = render_document_site(gen)
     return (
         Title(f"{site['name']} — FastHTML"),
         # Published bar
@@ -1801,87 +2206,20 @@ def get(site_id: str):
             ),
             cls="published__bar",
         ),
-        # The actual published site — full bleed
+        # The actual published site — full bleed document
         Div(
-            NotStr(PREVIEW_HTML),
+            NotStr(doc_html),
             cls="published",
         ),
     )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# PREDETERMINED PREVIEW — the "generated" site shown in the iframe
+# MODULE-LEVEL GENERATED DEMO — created at import time
 # ═══════════════════════════════════════════════════════════════════════════════
 
-PREVIEW_HTML = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@700;800&display=swap');
-  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:'Inter',system-ui,sans-serif;color:#1a1a1a;line-height:1.6;background:#fdf8f3}
-  .hero{text-align:center;padding:6rem 2rem 4rem}
-  .hero h1{font-family:'Playfair Display',Georgia,serif;font-size:clamp(2.5rem,6vw,4rem);line-height:1.1;margin-bottom:1.5rem;color:#1a1a1a}
-  .hero p{font-size:1.25rem;color:#52525b;max-width:44ch;margin:0 auto 2.5rem}
-  .btn{display:inline-flex;align-items:center;justify-content:center;padding:0.875rem 2rem;background:#c2410c;color:white;font-weight:600;font-size:1rem;border-radius:12px;text-decoration:none;transition:all 0.15s}
-  .btn:hover{background:#9a3412;transform:translateY(-1px)}
-  .btn--ghost{background:transparent;color:#1a1a1a;border:1px solid #e4e4e7;margin-left:0.75rem}
-  .btn--ghost:hover{background:#f4f4f5}
-  .features{padding:4rem 2rem;background:white}
-  .features h2{text-align:center;font-family:'Playfair Display',Georgia,serif;font-size:2rem;margin-bottom:3rem}
-  .features-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:2rem;max-width:900px;margin:0 auto}
-  .feature-card{padding:1.5rem;border-radius:12px;background:#fdf8f3}
-  .feature-card__num{font-family:'Playfair Display',Georgia,serif;font-size:2.5rem;font-weight:800;color:#c2410c;margin-bottom:0.5rem}
-  .feature-card h3{font-size:1rem;font-weight:600;margin-bottom:0.5rem}
-  .feature-card p{font-size:0.875rem;color:#52525b}
-  .testimonial{padding:5rem 2rem;text-align:center;background:#fdf8f3}
-  .testimonial blockquote{font-family:'Playfair Display',Georgia,serif;font-size:1.5rem;font-weight:700;max-width:600px;margin:0 auto 1rem;color:#1a1a1a}
-  .testimonial cite{font-size:0.875rem;color:#71717a;font-style:normal}
-  .cta{padding:5rem 2rem;text-align:center;background:white}
-  .cta h2{font-family:'Playfair Display',Georgia,serif;font-size:2rem;margin-bottom:1rem}
-  .cta p{color:#52525b;margin-bottom:2rem}
-  footer{padding:2rem;text-align:center;font-size:0.75rem;color:#a1a1aa;border-top:1px solid #f4f4f5}
-</style>
-</head><body>
-  <section class="hero">
-    <h1>Exceptional coffee, roasted to your door.</h1>
-    <p>We source the world's best beans, roast them to perfection, and deliver them fresh — so you can skip the cafe and taste the difference.</p>
-    <div>
-      <a href="#" class="btn">Start tasting →</a>
-      <a href="#" class="btn btn--ghost">See plans</a>
-    </div>
-  </section>
-  <section class="features">
-    <h2>Why Roastly?</h2>
-    <div class="features-grid">
-      <div class="feature-card">
-        <div class="feature-card__num">01</div>
-        <h3>Freshly roasted</h3>
-        <p>Every batch is roasted within 48 hours of shipping. You've never tasted coffee this fresh.</p>
-      </div>
-      <div class="feature-card">
-        <div class="feature-card__num">02</div>
-        <h3>Ethically sourced</h3>
-        <p>Direct trade with 14 farms across 6 countries. Every bean has a story and a name.</p>
-      </div>
-      <div class="feature-card">
-        <div class="feature-card__num">03</div>
-        <h3>Your rhythm</h3>
-        <p>Weekly, biweekly, or monthly. Pause, skip, or cancel anytime — no strings attached.</p>
-      </div>
-    </div>
-  </section>
-  <section class="testimonial">
-    <blockquote>"I've been a subscriber for 8 months. My morning ritual is completely transformed."</blockquote>
-    <cite>— Sarah K., Portland OR</cite>
-  </section>
-  <section class="cta">
-    <h2>Ready to taste the difference?</h2>
-    <p>Join 2,400+ coffee lovers. First bag ships free.</p>
-    <a href="#" class="btn">Get started →</a>
-  </section>
-  <footer>© 2026 Roastly · Made with fast-html</footer>
-</body></html>"""
+DEMO_SITE = generate_site("a landing page for a coffee subscription called Roastly")
+DEMO_HTML = render_document_site(DEMO_SITE)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
